@@ -225,17 +225,19 @@ function showIntro() {
   $('ibox').innerHTML = introBox();
   $('itl').setAttribute('aria-label', BRAND.name);
   if (introStarted) return; introStarted = true;
+  const LITE = matchMedia('(pointer:coarse)').matches || innerWidth < 760; // телефон — облегчённая анимация
   const layers = [$('w0'), $('w1'), $('w2')], cols = [['#ffffff', 'var(--blue)'], ['#c6f432', '#14163a'], ['#ff6b5b', '#ffffff']]; let k = 0;
   const cards = [];
-  layers.forEach((L, li) => { L.innerHTML = ''; for (let i = 0; i < 6; i++) { const w = WORDS[k++ % WORDS.length], c = cols[(i + li) % 3], el = document.createElement('div'); el.className = 'wc'; el.style.background = c[0]; el.style.color = c[1];
+  layers.forEach((L, li) => { L.innerHTML = ''; for (let i = 0; i < (LITE ? 3 : 6); i++) { const w = WORDS[k++ % WORDS.length], c = cols[(i + li) % 3], el = document.createElement('div'); el.className = 'wc'; el.style.background = c[0]; el.style.color = c[1];
       el.style.fontSize = (14 + li * 6) + 'px'; el.innerHTML = `${w[0]}<small>${w[1]}</small>`; L.appendChild(el);
       cards.push({ el, li, x: Math.random() * 90 + 2, y: (li === 2 ? 44 : 41) + Math.random() * (li === 2 ? 14 : 20), z: [-420, -160, 120][li], ph: Math.random() * 6.28, sp: .2 + Math.random() * .3 }); } });
-  layers[0].style.filter = 'blur(2.5px)'; layers[1].style.filter = 'blur(.6px)';
+  if (!LITE) { layers[0].style.filter = 'blur(2.5px)'; layers[1].style.filter = 'blur(.6px)'; } else layers[0].style.opacity = '.55';
   const ws = BRAND.name.split(' '); $('itl').innerHTML = ws.map(w => [...w].map(ch => `<span class="l">${esc(ch)}</span>`).join('')).join('<br>');
   const letters = [...$('itl').querySelectorAll('.l')];
-  let mx = 0, my = 0, tmx = 0, tmy = 0; addEventListener('pointermove', e => { tmx = e.clientX / innerWidth - .5; tmy = e.clientY / innerHeight - .5; }, { passive: true });
+  let mx = 0, my = 0, tmx = 0, tmy = 0, fr = 0; if (!LITE) addEventListener('pointermove', e => { tmx = e.clientX / innerWidth - .5; tmy = e.clientY / innerHeight - .5; }, { passive: true });
   const t0 = performance.now(), plane = $('plane'); let landed = false;
-  const step = now => { const t = (now - t0) / 1000; mx += (tmx - mx) * .05; my += (tmy - my) * .05;
+  const step = now => { if (LITE && landed && (fr++ % 2)) { if (!$('intro').hidden) requestAnimationFrame(step); else introStarted = false; return; } // после посадки самолётика на телефоне — 30 кадров/с
+    const t = (now - t0) / 1000; mx += (tmx - mx) * .05; my += (tmy - my) * .05;
     $('cam').style.transform = `rotateY(${mx * 10 + Math.sin(t * .25) * 3}deg) rotateX(${-my * 8 + Math.cos(t * .2) * 2}deg) translateZ(${Math.sin(t * .3) * 30}px)`;
     for (const c of cards) { const dx = Math.sin(t * c.sp + c.ph) * 18, dy = Math.cos(t * c.sp * .8 + c.ph) * 12; c.el.style.transform = `translate3d(calc(${c.x}vw + ${dx}px), calc(${c.y}vh + ${dy}px), ${c.z}px) rotate(${Math.sin(t * .4 + c.ph) * 6}deg)`; }
     const h = $('itl').getBoundingClientRect(); const k2 = RM ? 1 : Math.min(1, t / 1.6), e = 1 - Math.pow(1 - k2, 3);
@@ -244,7 +246,7 @@ function showIntro() {
     const dxp = 2 * (1 - e) * (cx - sx) + 2 * e * (ex - cx), dyp = 2 * (1 - e) * (cy - sy) + 2 * e * (ey - cy), ang = Math.atan2(dyp, dxp) * 180 / Math.PI + 25;
     const bob = k2 >= 1 ? Math.sin(t * 2) * 4 : 0;
     plane.style.transform = `translate3d(${px}px, ${py + bob}px, 0) rotate(${k2 >= 1 ? 8 + Math.sin(t * 1.5) * 4 : ang}deg)`;
-    plane.style.filter = k2 < 1 && !RM ? `drop-shadow(0 10px 14px rgba(0,0,0,.3)) blur(${(1 - e) * 1.6}px)` : 'drop-shadow(0 10px 14px rgba(0,0,0,.3))';
+    if (!LITE) plane.style.filter = k2 < 1 && !RM ? `drop-shadow(0 10px 14px rgba(0,0,0,.3)) blur(${(1 - e) * 1.6}px)` : 'drop-shadow(0 10px 14px rgba(0,0,0,.3))';
     if (k2 >= 1 && !landed) { landed = true; letters.forEach((l, i) => setTimeout(() => l.classList.add('on'), RM ? 0 : i * 45)); setTimeout(() => $('ip').classList.add('on'), RM ? 0 : 500); setTimeout(() => $('ibot').classList.add('on'), RM ? 0 : 700); }
     if (!$('intro').hidden) requestAnimationFrame(step); else introStarted = false; };
   requestAnimationFrame(step);
@@ -560,7 +562,9 @@ addEventListener('hashchange', () => { const h = location.hash.slice(1); if (S.m
 (async () => {
   applyBrand();
   if ('serviceWorker' in navigator && location.protocol === 'https:' && window.top === window) navigator.serviceWorker.register('sw.js').catch(() => {});
-  try { const b = await Promise.race([API.brand(), new Promise(r => setTimeout(() => r(null), 2500))]); if (b && b.setup) S.box = 'setup'; else if (b) applyBrand(b); } catch (e) {}
+  // экран входа показываем сразу, бренд из базы подтягиваем параллельно
+  const brandP = API.brand().then(b => { if (b && b.setup) { S.box = 'setup'; if (!S.mode && !$('intro').hidden) $('ibox').innerHTML = introBox(); } else if (b && !D) applyBrand(b); }).catch(() => {});
+  if (!LIVE) await brandP;
   const code = store.get('qe-code');
   if (code && await enterStudent(code, true)) return;
   try { if (await API.session()) { await enterStaff(); return; } } catch (e) {}
