@@ -137,6 +137,8 @@ const DemoAPI = {
     return { center: db.center, staff: db.staff, groups: db.groups.filter(g => g.id === s.group), students: [s], lessons: db.lessons.filter(l => l.group === s.group), pays: db.pays.filter(p => p.sid === s.id), ann: db.ann, sid: s.id }; },
   async staffLoad() { const db = demoDB(); const me = db.staff.find(p => p.id === store.get('qe-demo-me')); if (!me) throw new Error('Войдите заново'); return { ...db, me: { id: me.id, name: me.name, role: me.role } }; },
   async addTeacher(t) { t.id = 't' + Date.now(); demoDB().staff.push(t); dsave(); },
+  async resetPassword() { throw new Error('В демо письма не отправляются'); }, async newPassword() {},
+  async setStaffEmail(p, e) { const x = demoDB().staff.find(y => y.id === p.id); if (x) x.login = e; dsave(); },
   async setStaffPassword(p, pass) { const x = demoDB().staff.find(y => y.id === p.id); if (x) x.pass = pass; dsave(); },
   async setStudentLogin(s, login, pass) { if (demoDB().students.some(x => x !== s && (x.login || '').toLowerCase() === login.toLowerCase())) throw new Error('Логин уже занят'); s.login = login.toLowerCase(); if (pass) s.pass = pass; dsave(); },
   async setHw() { dsave(); }, async saveLesson(l) { if (String(l.id).startsWith('tmp')) l.id = 'l' + Date.now(); dsave(); }, async mark() { dsave(); },
@@ -179,6 +181,9 @@ const LiveAPI = {
   async addTeacher(t) { const tmp = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'qe-tmp' } });
     const r = ok(await tmp.auth.signUp({ email: toEmail(t.login), password: t.pass, options: { data: { full_name: t.name } } })); if (!r.user) throw new Error('Не удалось создать аккаунт');
     ok(await sb.rpc('owner_attach_teacher', { p_user: r.user.id, p_name: t.name, p_login: t.login })); t.id = r.user.id; },
+  async resetPassword(email) { ok(await sb.auth.resetPasswordForEmail(email.trim().toLowerCase(), { redirectTo: APP_URL })); },
+  async newPassword(p) { ok(await sb.auth.updateUser({ password: p })); },
+  async setStaffEmail(p, e) { ok(await sb.rpc('owner_set_staff_email', { p_user: p.id, p_email: e })); },
   async setStaffPassword(p, pass) { ok(await sb.rpc('owner_set_staff_password', { p_user: p.id, p_pass: pass })); },
   async setStudentLogin(s, login, pass) { ok(await sb.rpc('owner_set_student_login', { p_student: s.id, p_login: login, p_pass: pass || '' })); s.login = login.toLowerCase(); },
   async setStaff(p, patch) { ok(await sb.from('profiles').update(patch).eq('id', p.id)); },
@@ -216,9 +221,11 @@ function runCounters() { document.querySelectorAll('[data-count]:not(.done)').fo
 const WORDS = [['hello', 'сәлем'], ['friend', 'дос'], ['book', 'кітап'], ['sun', 'күн'], ['apple', 'алма'], ['school', 'мектеп'], ['dream', 'арман'], ['family', 'отбасы'], ['music', 'музыка'], ['travel', 'саяхат'], ['smile', 'күлкі'], ['learn', 'үйрену']];
 let introStarted = false;
 function introBox() {
-  if (S.box === 'setup') return `<b>Первый запуск: аккаунт владельца</b><form id="fsetup"><input id="sc" placeholder="Название центра" required aria-label="Название центра"><input id="sn" autocomplete="name" placeholder="Ваше имя" required aria-label="Ваше имя"><input id="sl" autocomplete="username" autocapitalize="none" placeholder="Логин, напр. admin" required aria-label="Логин"><input id="sp" type="password" autocomplete="new-password" minlength="6" placeholder="Пароль, от 6 символов" required aria-label="Пароль"><button class="btn lime">Создать центр</button></form>`;
-  return `<b>Вход</b><form id="flogin"><input id="le" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Логин" required aria-label="Логин"><input id="lp" type="password" autocomplete="current-password" placeholder="Пароль" required aria-label="Пароль"><button class="btn lime">Войти</button></form>
-    ${LIVE ? '' : `<p class="small" style="margin:10px 0 0;opacity:.85">Демо: владелец admin / 1234${demoDB().staff.some(p => p.login === 'aliya') ? ' · преподаватель aliya / 1234' : ''}${demoDB().students.some(x => x.login === 'amir') ? ' · ученик amir / 1234' : ''}</p>`}`;
+  if (S.box === 'setup') return `<b>Первый запуск: аккаунт владельца</b><form id="fsetup"><input id="sc" placeholder="Название центра" required aria-label="Название центра"><input id="sn" autocomplete="name" placeholder="Ваше имя" required aria-label="Ваше имя"><input id="sl" type="email" autocomplete="email" autocapitalize="none" placeholder="Ваш Gmail — для входа и восстановления" required aria-label="Gmail"><input id="sp" type="password" autocomplete="new-password" minlength="6" placeholder="Пароль, от 6 символов" required aria-label="Пароль"><button class="btn lime">Создать центр</button></form>`;
+  if (S.box === 'forgot') return `<b>Восстановить пароль</b><p class="small" style="margin:4px 0 8px;opacity:.85">Для владельца и сотрудников с привязанным Gmail. Ученикам новый пароль выдаёт владелец.</p><form id="fforgot"><input id="fe" type="email" autocomplete="email" autocapitalize="none" placeholder="Ваш Gmail" required aria-label="Gmail"><button class="btn lime">Прислать ссылку на почту</button></form><button type="button" class="lnk" data-a="box" data-v="main">← Назад ко входу</button>`;
+  if (S.box === 'newpass') return `<b>Новый пароль</b><form id="fnewpass"><input id="np" type="password" autocomplete="new-password" minlength="6" placeholder="Новый пароль, от 6 символов" required aria-label="Новый пароль"><button class="btn lime">Сохранить и войти</button></form>`;
+  return `<b>Вход</b><form id="flogin"><input id="le" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Логин или Gmail" required aria-label="Логин или Gmail"><input id="lp" type="password" autocomplete="current-password" placeholder="Пароль" required aria-label="Пароль"><button class="btn lime">Войти</button></form>
+    ${LIVE ? '<button type="button" class="lnk" data-a="box" data-v="forgot">Забыли пароль?</button>' : `<p class="small" style="margin:10px 0 0;opacity:.85">Демо: владелец admin / 1234${demoDB().staff.some(p => p.login === 'aliya') ? ' · преподаватель aliya / 1234' : ''}${demoDB().students.some(x => x.login === 'amir') ? ' · ученик amir / 1234' : ''}</p>`}`;
 }
 function showIntro() {
   $('intro').hidden = false; $('top').hidden = true; $('tabs').hidden = true; $('app').innerHTML = '';
@@ -414,7 +421,8 @@ V.owner.more = () => {
    <button class="btn pri block" style="margin-top:12px">Сохранить оформление</button></form>
   <section class="card" data-st><b>Сотрудники</b>
    <div class="list" style="margin-top:8px">${D.staff.map(p => `<div class="row"><div class="grow"><b>${esc(p.name || 'Без имени')}</b><div class="muted small">${p.role === 'owner' ? 'владелец' : 'преподаватель · групп: ' + D.groups.filter(g => g.teacher === p.id).length}${p.login ? ' · логин <b style="color:var(--ink)">' + esc(p.login) + '</b>' : ''}</div></div>
-     <button class="btn gh" style="min-height:40px" data-a="spw" data-v="${p.id}">Пароль</button>${p.role !== 'owner' ? `<button class="btn gh" style="min-height:40px" data-a="kick" data-v="${p.id}">Убрать</button>` : ''}</div>
+     <button class="btn gh" style="min-height:40px" data-a="sem" data-v="${p.id}">Почта</button><button class="btn gh" style="min-height:40px" data-a="spw" data-v="${p.id}">Пароль</button>${p.role !== 'owner' ? `<button class="btn gh" style="min-height:40px" data-a="kick" data-v="${p.id}">Убрать</button>` : ''}</div>
+     ${S.sem === p.id ? `<form class="row" id="fsem" data-v="${p.id}" style="margin-top:8px"><input id="semv" type="email" required autocapitalize="none" placeholder="gmail для входа и восстановления" aria-label="Почта: ${esc(p.name)}" value="${esc((p.login || '').includes('@') ? p.login : '')}" style="flex:2 1 180px"><button class="btn pri" style="flex:1 1 100px">Сохранить</button><button type="button" class="btn gh" data-a="semcancel">Отмена</button></form>` : ''}
      ${S.spw === p.id ? `<form class="row" id="fspw" data-v="${p.id}" style="margin-top:8px"><input id="spwv" required minlength="6" autocapitalize="none" aria-label="Новый пароль: ${esc(p.name)}" value="${genPass()}" style="flex:2 1 140px"><button class="btn pri" style="flex:1 1 100px">Сохранить</button><button type="button" class="btn gh" data-a="spwcancel">Отмена</button></form>` : ''}`).join('')}</div></section>
   <form class="card" id="fteacher" data-st><b>Добавить преподавателя</b><p class="muted small" style="margin:4px 0 0">Вы задаёте логин и пароль — преподаватель входит с ними.</p>
    <label for="tn">Имя</label><input id="tn" required placeholder="Например, Алия">
@@ -494,6 +502,8 @@ document.addEventListener('click', async e => {
     case 'credok': S.cred = null; render(false); break;
     case 'spw': S.spw = v; S.cred = null; render(false); setTimeout(() => { const f = $('fspw'); if (f) f.scrollIntoView({ behavior: RM ? 'auto' : 'smooth', block: 'center' }); }, 50); break;
     case 'spwcancel': S.spw = null; render(false); break;
+    case 'sem': S.sem = v; S.spw = null; render(false); setTimeout(() => { const f = $('fsem'); if (f) f.scrollIntoView({ behavior: RM ? 'auto' : 'smooth', block: 'center' }); }, 50); break;
+    case 'semcancel': S.sem = null; render(false); break;
     case 'kick': { const p = D.staff.find(x => x.id === v); if (!confirmBtn(b, 'Точно?')) break;
       if (await save(() => API.setStaff(p, { role: 'pending', center_id: null }), `${p.name} убран(а)`)) { D.staff.splice(D.staff.indexOf(p), 1); D.groups.forEach(g => { if (g.teacher === v) g.teacher = null; }); if (!LIVE) dsave(); render(false); } break; }
     case 'adel': { const x = D.ann.find(y => y.id === v); if (await save(() => API.delAnn(x), 'Удалено')) { D.ann.splice(D.ann.indexOf(x), 1); if (!LIVE) dsave(); render(false); } break; }
@@ -540,6 +550,10 @@ document.addEventListener('submit', async e => {
       if (D.students.some(x => (x.login || '') === login)) { toast('Логин уже занят'); return; }
       let okk = await save(() => API.addStudent(n)); if (!okk && LIVE) { n.code = code8(); okk = await save(() => API.addStudent(n)); }
       if (okk) { D.students.push(n); if (await save(() => API.setStudentLogin(n, login, pass))) { S.cred = { kind: 'student', name: n.name, parent: n.parent, phone: n.phone, login: n.login, pass }; sfx.ok(); } render(false); scrollTo({ top: 0, behavior: RM ? 'auto' : 'smooth' }); } } }
+  if (f.id === 'fforgot') { busy(true); try { await API.resetPassword($('fe').value); $('ibox').innerHTML = `<b>Письмо отправлено</b><p style="margin:6px 0 10px">Откройте почту ${esc($('fe').value)}, нажмите ссылку в письме — откроется приложение, там задайте новый пароль. Нет письма — проверьте «Спам».</p><button type="button" class="lnk" data-a="box" data-v="main">← Ко входу</button>`; } catch (err) { toast(/not authorized|smtp|sending/i.test(err.message) ? 'Почта ещё не настроена в Supabase (SMTP). Обратитесь к разработчику' : err.message); } finally { busy(false); } }
+  if (f.id === 'fnewpass') { const p = $('np').value; if (p.length < 6) { toast('Пароль — от 6 символов'); return; } busy(true); try { await API.newPassword(p); } catch (err) { busy(false); toast('Ссылка устарела — запросите новую: ' + err.message); S.box = 'forgot'; render(); return; } busy(false); toast('Пароль изменён'); S.box = 'main'; await enterStaff(); }
+  if (f.id === 'fsem') { const p = D.staff.find(x => x.id === f.dataset.v), e = $('semv').value.trim().toLowerCase();
+    if (await save(() => API.setStaffEmail(p, e), 'Почта сохранена — теперь можно входить по ней и восстанавливать пароль')) { p.login = e; S.sem = null; render(false); } }
   if (f.id === 'fspw') { const p = D.staff.find(x => x.id === f.dataset.v), pass = $('spwv').value.trim();
     if (pass.length < 6) { toast('Пароль — от 6 символов'); return; }
     if (await save(() => API.setStaffPassword(p, pass), 'Пароль изменён')) { if (!LIVE) p.pass = pass; S.spw = null; S.cred = { kind: 'teacher', title: 'Новый пароль', name: p.name, login: p.login || '', pass }; sfx.ok(); render(false); scrollTo({ top: 0, behavior: RM ? 'auto' : 'smooth' }); } }
@@ -562,6 +576,10 @@ addEventListener('hashchange', () => { const h = location.hash.slice(1); if (S.m
 (async () => {
   applyBrand();
   if ('serviceWorker' in navigator && location.protocol === 'https:' && window.top === window) navigator.serviceWorker.register('sw.js').catch(() => {});
+  // переход по ссылке из письма «восстановить пароль» → сразу форма нового пароля
+  const RECOVERY = LIVE && /type=recovery/.test(location.hash);
+  if (LIVE) sb.auth.onAuthStateChange(ev => { if (ev === 'PASSWORD_RECOVERY') { S.mode = null; S.box = 'newpass'; render(); } });
+  if (RECOVERY) { S.box = 'newpass'; render(); try { await sb.auth.getSession(); history.replaceState(null, '', APP_URL); } catch (e) {} return; }
   // экран входа показываем сразу, бренд из базы подтягиваем параллельно
   const brandP = API.brand().then(b => { if (b && b.setup) { S.box = 'setup'; if (!S.mode && !$('intro').hidden) $('ibox').innerHTML = introBox(); } else if (b && !D) applyBrand(b); }).catch(() => {});
   if (!LIVE) await brandP;
